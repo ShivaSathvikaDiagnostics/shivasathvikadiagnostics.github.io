@@ -2290,3 +2290,26 @@ button:active,.btn:active,.daycard:active{transform:scale(.97)}
 
 /* No dotted rings around 1992 */
 .lg-dash,.lg-dash.d1,.lg-dash.d2,.lg-b{display:none!important}
+
+/* ---- Fixes: touch targets, landscape phones, mobile hero reveal, print ---- */
+.row .name .link-btn,.pk-name .link-btn,.need-name .link-btn{min-height:28px;padding:5px 0;display:inline-flex;align-items:center}
+.tabbar a{min-width:44px}
+#fbStatus.err{color:var(--err);font-weight:700}
+.fb-alt{margin-top:8px}
+@media(max-width:640px){
+  .hero-c>*{animation-duration:.35s;animation-delay:0s!important}
+  .hw{animation-duration:.5s;animation-delay:calc(.05s + var(--w,0) * .04s)}
+  .hero{min-height:0}
+}
+@media(orientation:landscape) and (max-height:500px){
+  .hero{min-height:0}
+  .hero-c{padding:28px 0 32px}
+}
+@media print{
+  body.printing-done>*:not(#doneDialog){display:none!important}
+  .site-header,.tabbar,.toast,#progress,#toTop,#waFab,.floaters{display:none!important}
+  dialog:not([open]){display:none!important}
+  #doneDialog{position:static!important;max-height:none!important;box-shadow:none!important;border:0!important;width:100%!important}
+  #doneDialog .done-btns,.confetti{display:none!important}
+  body:has(#doneDialog[open])>*:not(#doneDialog){display:none!important}
+}

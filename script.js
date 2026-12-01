@@ -272,7 +272,7 @@ function toast(msg, linkText, href) {
    ===================================================================== */
 $("#year").textContent = new Date().getFullYear();
 $$("[data-phone]").forEach((a) => {
-  if (phoneOk) { a.href = "tel:" + phoneDigits; a.textContent = "Call"; }
+  if (phoneOk) { a.href = "tel:+91" + phoneDigits.replace(/^\+?91/, ""); a.textContent = "Call"; }
   else { a.textContent = "Phone to be added"; a.removeAttribute("href"); }
 });
 
@@ -324,6 +324,8 @@ const cartDlg = $("#cartDialog"), askDlg = $("#askDialog");
 const find = (id) => cart.find((x) => x.id === id);
 const qtyOf = (id) => (find(id) ? find(id).n : 0);
 const cartCount = () => cart.reduce((sum, x) => sum + x.n, 0);
+const MAX_CART = 20;
+const waList = () => { const l = cartLines(); return l.length > 12 ? l.slice(0, 12).concat("...and " + (l.length - 12) + " more") : l; };
 const cartLines = () => cart.map((x, i) => { const it = getItem(x.id); return (i + 1) + ". " + it.name + (it.testIds ? " (checkup, " + it.tests.length + " tests)" : "") + (x.n > 1 ? " x" + x.n : ""); });
 const saveCart = () => { try { if (cart.length) localStorage.setItem(CART_KEY, JSON.stringify({ t: Date.now(), items: cart })); else localStorage.removeItem(CART_KEY); } catch (e) {} };
 
@@ -410,7 +412,7 @@ function syncTubes() {
   const box = $("#ctTubeBox"), note = $("#ctTubeN");
   if (box) {
     box.hidden = !cart.length;
-    note.textContent = mixed ? "Blood and urine samples, shown mixed in one tube." : w.b > 0 ? "Blood sample." + (w.o > 0 ? " Other samples are collected separately." : "") : w.u > 0 ? "Urine sample." + (w.o > 0 ? " Other samples are collected separately." : "") : "Sample is collected as described in each test.";
+    note.textContent = mixed ? "You will give two samples: blood and urine." : w.b > 0 ? "Blood sample." + (w.o > 0 ? " Other samples are collected separately." : "") : w.u > 0 ? "Urine sample." + (w.o > 0 ? " Other samples are collected separately." : "") : "Sample is collected as described in each test.";
   }
 }
 
@@ -604,10 +606,11 @@ function newReqId() {
   (window.crypto || window.msCrypto).getRandomValues(a);
   return [...a].map((n) => n.toString(36)).join("");
 }
-async function submitBooking(d) {
+let curRid = null;   // one id per filled form: a second tap after a slow reply cannot create a second row
+async function submitBooking(d, confirmSame) {
   if (!BOOKING_API) return { ok: true, offline: true };   // no sheet connected: WhatsApp only, no slot counting
   // The same request id is sent on a retry, so the server can never save the same booking twice
-  const body = JSON.stringify({ ...d, day: +bk("bkDay").value, tests: cartLines().join("; "), hp: (bk("bkHp") ? bk("bkHp").value : ""), ts: tsToken, rid: newReqId(), ft: Date.now() - formOpenedAt });
+  const body = JSON.stringify({ ...d, day: +bk("bkDay").value, tests: cartLines().join("; "), hp: (bk("bkHp") ? bk("bkHp").value : ""), ts: tsToken, rid: (curRid = curRid || newReqId()), confirmSame: confirmSame ? "1" : "", ft: Date.now() - formOpenedAt });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetchTimeout(BOOKING_API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body }, attempt ? 15000 : 20000);
@@ -748,7 +751,7 @@ function syncGender() { $$("#genderSeg button").forEach((b) => { const on = b.da
     else if (id === "bkAge") { const a = Number(v); if (!/^\d{1,3}$/.test(v)) m = "Age must be numbers only."; else if (a < 7 || a > 90) m = "We can book online only for ages 7 to 90. Please call the lab on 8217654091 to book."; }
     else if (!/^\d{10}$/.test(v)) m = "Phone number must be exactly 10 digits.";
     else if (!indianPhone(v)) m = "Enter a valid mobile number (starts with 6, 7, 8 or 9).";
-    bk("e-" + id).textContent = m; bk(id).toggleAttribute("aria-invalid", !!m);
+    bk("e-" + id).textContent = m; bk(id).setAttribute("aria-invalid", m ? "true" : "false");
     bk(id).closest(".field").classList.toggle("ok", !m);
   };
   ["bkName", "bkAge", "bkPhone"].forEach((id) => {
@@ -779,7 +782,7 @@ function validateBk() {
   if (!d.gender) errs.bkGender = "Please select gender.";
   ["bkName", "bkAge", "bkGender", "bkPhone", "bkLandmark", "bkOther"].forEach((id) => {
     bk("e-" + id).textContent = errs[id] || "";
-    bk(id).toggleAttribute("aria-invalid", !!errs[id]);
+    bk(id).setAttribute("aria-invalid", errs[id] ? "true" : "false");
   });
   const first = Object.keys(errs)[0];
   if (first) { const el = first === "bkGender" ? ($("#genderSeg button") || bk(first)) : first === "bkLandmark" ? $("#lmSearch") : bk(first); el.focus({ preventScroll: true }); const sc = $("#cartDialog .ct-body"), er = bk("e-" + first); if (sc && er) sc.scrollTo({ top: sc.scrollTop + er.getBoundingClientRect().top - sc.getBoundingClientRect().top - 140, behavior: reduceMotion ? "auto" : "smooth" }); return null; }
@@ -865,6 +868,7 @@ function onAddTap(id, src) {
   addItem(id, src);
 }
 function addItem(id, src) {
+  if (cart.length >= MAX_CART) { toast("You can add up to " + MAX_CART + " tests in one booking. For more, please call the lab."); return; }
   cart.push({ id, n: 1 }); flash = { id, type: "add" };
   lastAdd = itemColour(id); holdTubeFor();
   saveCart(); renderCart(); fxAdd(); fly(src, lastAdd);
@@ -924,7 +928,7 @@ function renderCart() {
   { const f = cart[0] && getItem(cart[0].id);
     $("#ctSumN").textContent = !f ? "0 tests selected" : (cart.length === 1 ? f.name + (cart[0].n > 1 ? " ×" + cart[0].n : "") : f.name + " + " + (n - 1) + " more");
     pkSync();
-    const wa = $("#ctWa"); if (wa) wa.href = "https://wa.me/918217654091" + (n ? "?text=" + encodeURIComponent("Hello, I would like to book home collection for:\n" + cartLines().join("\n")) : ""); }
+    const wa = $("#ctWa"); if (wa) wa.href = "https://wa.me/918217654091" + (n ? "?text=" + encodeURIComponent("Hello, I would like to book home collection for:\n" + waList().join("\n")) : ""); }
   $("#ctTab2").classList.toggle("off", !cart.length);
   if (!cart.length && !$("#ctStep2").hidden) setStep(1);
   const go = $("#ctGo"), hint = $("#ctHint");
@@ -952,7 +956,7 @@ $("#ctNext").addEventListener("click", () => setStep(2));
 let formOpenedAt = Date.now();   // sent with a booking so the server can tell a person from a script
 function openCart(step) { if (!cart.length && isPhone()) { openPicker(); return; } formOpenedAt = Date.now(); setStep(step || (cart.length ? 2 : 1)); renderCart(); setMenu(false); if (!cartDlg.open) cartDlg.showModal(); refreshSlots(); setupTurnstile(); }
 $("#ctClose").addEventListener("click", () => cartDlg.close());
-$("#ctCancel").addEventListener("click", () => {
+function clearCartNow() {
   const prev = cart.map((x) => ({ ...x })), prevNote = offerNote;
   cart = []; offerNote = "";
   saveCart(); renderCart(); bump();
@@ -961,6 +965,13 @@ $("#ctCancel").addEventListener("click", () => {
     toast("My Tests cleared.", "Undo", "#undo");
     undoCart = () => { cart = prev; offerNote = prevNote; saveCart(); renderCart(); toast("My Tests restored."); };
   }
+}
+$("#ctCancel").addEventListener("click", () => {
+  if (cart.length < 2) { clearCartNow(); return; }
+  ask("Clear all tests?", "This removes all " + cart.length + " tests from My Tests.", [
+    { label: "Yes, clear", cls: "btn btn-p", fn: clearCartNow },
+    { label: "No, keep them", cls: "btn btn-o" }
+  ]);
 });
 cartDlg.addEventListener("click", (e) => { if (e.target === cartDlg) cartDlg.close(); });
 /* After Book: the request is saved as PENDING and the popup lists every detail. The lab confirms on the patient's
@@ -1039,8 +1050,10 @@ function wipeBooking() {
 }
 function closeDone() { doneDlg.close(); $("#doneDet").replaceChildren(); }   // patient details do not stay on the page
 $("#doneClose").addEventListener("click", closeDone);
+$("#donePrint").addEventListener("click", () => window.print());
 doneDlg.addEventListener("cancel", (e) => { e.preventDefault(); closeDone(); });
-let lastBookAt = 0;
+const COOL_KEY = "ssdl_lastbook";
+let lastBookAt = (() => { try { return +sessionStorage.getItem(COOL_KEY) || 0; } catch (e) { return 0; } })();
 $("#ctGo").addEventListener("click", async (e) => {
   e.preventDefault();
   const go = e.currentTarget;
@@ -1054,8 +1067,18 @@ $("#ctGo").addEventListener("click", async (e) => {
   const hint0 = $("#ctHint"); hint0.textContent = "";
   showBookingProgress();
   const minShow = new Promise((r) => setTimeout(r, 2400));   // the animation always plays long enough to be seen
-  let res = await submitBooking(d);
+  const again = !!go.dataset.again; delete go.dataset.again;
+  let res = await submitBooking(d, again);
   await minShow;
+  if (res && res.samePhone) {
+    delete go.dataset.busy; go.textContent = label; go.removeAttribute("aria-disabled"); go.classList.remove("loading");
+    resetTurnstile(); await finishBookingProgress(false);
+    ask("Another booking on this number?", "This WhatsApp number already has a booking for " + (+bk("bkDay").value ? "tomorrow" : "today") + ". Book one more patient on the same number?", [
+      { label: "Yes, book another", cls: "btn btn-p", fn: () => { curRid = null; go.dataset.again = "1"; go.click(); } },
+      { label: "No", cls: "btn btn-o" }
+    ]);
+    return;
+  }
   delete go.dataset.busy; go.textContent = label; go.removeAttribute("aria-disabled"); go.classList.remove("loading");
   resetTurnstile();
   /* Only "closed" and "full" stop a booking. Any other server problem (busy, slow, error): do NOT lose the patient,
@@ -1066,7 +1089,7 @@ $("#ctGo").addEventListener("click", async (e) => {
     const hint = $("#ctHint"); hint.hidden = false;
     hint.textContent = res && res.closed ? dayMsg(0, true) : res && res.full ? dayMsg(+bk("bkDay").value, false) : (res && res.network ? "We could not reach the booking system. Please check your internet and try again, or call the lab on 8217654091." : "We could not complete your booking just now. Please try again, or call the lab on 8217654091.");
     if (!(res && (res.closed || res.full))) {   // server problem: never lose the patient, offer the same request on WhatsApp
-      const o2 = +bk("bkDay").value, msg = ["Hello, I would like to book home collection.", "Day: " + (o2 ? "Tomorrow" : "Today") + ", " + dayLabel(o2), "Patient: " + d.name + ", " + d.age + " yrs, " + d.gender, "Phone: " + d.phone, "Doctor: " + d.doctor, "Landmark: " + d.landmark, "Tests: " + cartLines().join("; ")].join("\n");
+      const o2 = +bk("bkDay").value, msg = ["Hello, I would like to book home collection.", "Day: " + (o2 ? "Tomorrow" : "Today") + ", " + dayLabel(o2), "Patient: " + d.name + ", " + d.age + " yrs, " + d.gender, "Phone: " + d.phone, "Doctor: " + d.doctor, "Landmark: " + d.landmark, "Tests: " + waList().join("; ")].join("\n");
       const a = h("a", "btn btn-p wa-fallback", "Send this booking on WhatsApp"); a.href = "https://wa.me/918217654091?text=" + encodeURIComponent(msg); a.target = "_blank"; a.rel = "noopener noreferrer";
       hint.append(document.createElement("br"), a);
     }
@@ -1075,7 +1098,8 @@ $("#ctGo").addEventListener("click", async (e) => {
     refreshSlots();
     return;
   }
-  lastBookAt = Date.now();
+  lastBookAt = Date.now(); try { sessionStorage.setItem(COOL_KEY, String(lastBookAt)); } catch (e) {}
+  curRid = null;
   await finishBookingProgress(true);
   const o = +bk("bkDay").value, when = (o ? "Tomorrow" : "Today") + ", " + dayLabel(o);
   const info = { when, name: d.name, age: d.age, gender: d.gender, phone: d.phone, doctor: d.doctor, landmark: d.landmark, tests: cartLines() };
@@ -1202,6 +1226,8 @@ function testRank(t, words) {
   const nd = (name + " " + t.desc).toLowerCase();
   return words.every((w) => nd.includes(w)) ? 2 : 3;   // the test itself first, tests that only share a category last
 }
+const XRAY_RE = /x[\s-]?ray|imaging|scan|radiolog/i;
+const XRAY_MSG = "X-ray imaging is not booked online. Please call the lab on 8217654091 or visit us.";
 function searchTests(q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return TESTS.slice();
@@ -1210,7 +1236,7 @@ function searchTests(q) {
     .sort((a, b) => a[1] - b[1] || hits(b[0]) - hits(a[0]) || a[0].name.localeCompare(b[0].name)).map((x) => x[0]);
   /* forgiving extras: partial words, dots/spaces ignored, small typos */
   const have = new Set(strict);
-  const extra = TESTS.filter((t) => !have.has(t)).map((t) => [t, Math.min(fuzzyScore(q, t.name), 99) < 0 ? -1 : fuzzyScore(q, t.name)]).filter((x) => x[1] >= 0)
+  const extra = TESTS.filter((t) => !have.has(t)).map((t) => { const a = fuzzyScore(q, t.name), pl = CAT_INFO[t.catKey] ? CAT_INFO[t.catKey].plain : "", b = fuzzyScore(q, pl); return [t, a >= 0 ? a : (b >= 0 ? b + 1 : -1)]; }).filter((x) => x[1] >= 0)
     .sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name)).map((x) => x[0]);
   return strict.concat(extra);
 }
@@ -1294,7 +1320,7 @@ function renderCatalogue() {
   count.textContent = list.length + (list.length === 1 ? " test" : " tests") + (q ? " found" : "");
   out.style.animation = "none"; void out.offsetWidth; out.style.animation = "";
   if (!list.length) {
-    out.append(h("div", "empty", "No tests match your search. Try a shorter name."));
+    out.append(h("div", "empty", XRAY_RE.test(q || "") ? XRAY_MSG : "No tests match your search. Try a shorter name."));
     return;
   }
   (state.more ? list : list.slice(0, limit)).forEach((t) => {
@@ -1403,7 +1429,7 @@ function renderSuggest() {
   suggest.append(h("li", "sg-head", q
     ? sugItems.length + (sugItems.length === 1 ? " test found. Tap it to add." : " tests found. Tap a test to add it.")
     : "All " + TESTS.length + " tests. Tap a test to add it to My Tests."));
-  if (!sugItems.length) suggest.append(h("li", "sg-none", "No test matches. Try a shorter word, or tap Browse."));
+  if (!sugItems.length) suggest.append(h("li", "sg-none", XRAY_RE.test(q) ? XRAY_MSG : "No test matches. Try a shorter word, or tap Browse."));
   let lastCat = "";
   sugItems.forEach((t, i) => {
     if (!q && t.cat !== lastCat) { lastCat = t.cat; suggest.append(h("li", "sg-grp", t.cat)); }
@@ -1551,49 +1577,44 @@ $$(".hero-chips button").forEach((b) => b.addEventListener("click", () => {
 /* =====================================================================
    FEEDBACK FORM: emails the message to the lab inbox (via FormSubmit)
    ===================================================================== */
-const FEEDBACK_EMAIL = "shivasatvikadiagnostics@gmail.com";
 (function feedback() {
   const f = $("#feedbackForm");
   if (!f) return;
-  const name = $("#fbName"), msg = $("#fbMsg"), status = $("#fbStatus"), sendBtn = $("#fbSend");
+  const name = $("#fbName"), msg = $("#fbMsg"), status = $("#fbStatus"), sendBtn = $("#fbSend"), alt = $("#fbAlt");
+  const openedAt = Date.now();
   let lastFb = 0;
+  try { lastFb = +sessionStorage.getItem("ssdl_lastfb") || 0; } catch (e) {}
   const setErr = (id, text, el) => { $("#e-" + id).textContent = text; el.setAttribute("aria-invalid", text ? "true" : "false"); };
+  const say = (t, bad) => { status.textContent = t; status.className = bad ? "err" : "ok"; };
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    setErr("fbname", "", name); setErr("fbmsg", "", msg); status.textContent = "";
+    setErr("fbname", "", name); setErr("fbmsg", "", msg); say(""); alt.hidden = true;
     let bad = null;
-    if (!name.value.trim()) { setErr("fbname", "Please enter your name.", name); bad = bad || name; }
+    const nm = clean(name.value, 60);
+    if (nm.length < 2) { setErr("fbname", "Please enter your name.", name); bad = bad || name; }
+    else if (!NAME_OK.test(nm)) { setErr("fbname", "Use letters only in the name.", name); bad = bad || name; }
     if (msg.value.trim().length < 3) { setErr("fbmsg", "Please write your message.", msg); bad = bad || msg; }
     if (bad) { bad.focus(); return; }
     if ($("#fbHoney").value) return;   // spam trap
-    if (Date.now() - lastFb < 30000) { status.textContent = "Please wait a few seconds before sending again."; return; }
-    lastFb = Date.now();
-    const fbName = clean(name.value, 60), fbMsg = cleanLines(msg.value, 1000);
+    if (Date.now() - lastFb < 30000) { say("Please wait a few seconds before sending again.", true); return; }
+    const fbName = nm, fbMsg = cleanLines(msg.value, 1000);
     sendBtn.disabled = true; sendBtn.textContent = "Sending…";
-    try {
-      const res = await fetch("https://formsubmit.co/ajax/" + FEEDBACK_EMAIL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({
-          name: fbName,
-          message: fbMsg,
-          _subject: "New feedback from " + fbName + " (website)",
-          _template: "table",
-          _captcha: "false"
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === "false" || data.success === false) throw new Error("send failed");
-      f.reset();
-      status.textContent = "Thank you! Your feedback has been sent.";
-    } catch (err) {
-      // fallback: open the visitor's own email app with the message ready
-      const body = "Name: " + fbName + "\n\n" + fbMsg;
-      status.textContent = "Could not send directly, opening your email app instead.";
-      window.location.href = "mailto:" + FEEDBACK_EMAIL + "?subject=" + encodeURIComponent("Website feedback from " + fbName) + "&body=" + encodeURIComponent(body);
-    } finally {
-      sendBtn.disabled = false; sendBtn.textContent = "Send Feedback";
+    let ok = false;
+    if (BOOKING_API) {
+      try {
+        const r = await fetchTimeout(BOOKING_API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "feedback", name: fbName, message: fbMsg, hp: $("#fbHoney").value, ft: Date.now() - openedAt }) }, 20000);
+        const j = await r.json(); ok = !!(j && j.ok);
+      } catch (err) {}
     }
+    if (ok) {
+      lastFb = Date.now(); try { sessionStorage.setItem("ssdl_lastfb", String(lastFb)); } catch (e2) {}
+      f.reset(); say("Thank you! Your feedback has been sent to the lab.");
+    } else {
+      say("We could not send your feedback just now. Your message is still here. Please try again, or send it on WhatsApp.", true);
+      const a = h("a", "btn btn-o", "Send on WhatsApp"); a.href = "https://wa.me/918217654091?text=" + encodeURIComponent("Feedback from " + fbName + ":\n" + fbMsg); a.target = "_blank"; a.rel = "noopener noreferrer";
+      alt.replaceChildren(a); alt.hidden = false;
+    }
+    sendBtn.disabled = false; sendBtn.textContent = "Send Feedback";
   });
 })();
 $("#waFab").addEventListener("click", () => openCart());
@@ -1606,6 +1627,7 @@ const nav = $("#mainNav"), menuBtn = $("#menuBtn"), scrim = $("#scrim");
 function setMenu(open) {
   nav.classList.toggle("open", open);
   scrim.hidden = !open;
+  [".site-header ~ main", "main", ".site-footer", ".tabbar"].forEach((q) => { const e = document.querySelector(q); if (e) e.inert = open; });
   menuBtn.setAttribute("aria-expanded", String(open));
   menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
 }
@@ -1630,14 +1652,18 @@ const bar = $("#progress"), toTop = $("#toTop"), heroImg = $("#heroImg"), heroAr
   });
 })();
 // Hero video: hide the SVG fallback once it plays; respect reduced motion
+function heavyConnection() {
+  const c = navigator.connection || {};
+  return !!c.saveData || /(^|-)2g|3g/.test(c.effectiveType || "") || window.matchMedia("(max-width: 767px)").matches;
+}
 (function heroVideo() {
   const v = heroImg, fig = v.closest(".hero-photo");
   const on = () => { if (v.currentTime > 0 && !v.paused) fig.classList.add("vid-on"); };
   ["playing", "timeupdate"].forEach((ev) => v.addEventListener(ev, on));
   on();
   if (reduceMotion) { v.removeAttribute("autoplay"); v.removeAttribute("loop"); v.pause(); }
-  else { v.playbackRate = 0.8; v.play?.().catch(() => {}); }   // slightly slower video
-  document.addEventListener("visibilitychange", () => { if (reduceMotion) return; document.hidden ? v.pause() : v.play?.().catch(() => {}); });
+  else if (!heavyConnection()) { v.playbackRate = 0.8; v.play?.().catch(() => {}); }   // slightly slower video; skipped on phones, slow or data-saver connections
+  document.addEventListener("visibilitychange", () => { if (reduceMotion) return; if (document.hidden) v.pause(); else if (!heavyConnection()) v.play?.().catch(() => {}); });
 })();
 let ticking = false;
 function onScroll() {
